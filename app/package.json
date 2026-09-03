@@ -1,0 +1,23 @@
+{
+  "name": "reverse-real-estate",
+  "version": "1.0.0",
+  "description": "Reverse real estate marketplace PWA — buyers declare interest in a location, sellers find matching buyers.",
+  "private": true,
+  "type": "commonjs",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "icons": "node scripts/generate-icons.js",
+    "vendor:leaflet": "node scripts/vendor-leaflet.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "devDependencies": {
+    "leaflet": "^1.9.4"
+  }
+}
