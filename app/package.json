@@ -11,6 +11,7 @@
     "icons": "node scripts/generate-icons.js",
     "vendor:leaflet": "node scripts/vendor-leaflet.js",
     "seed:synthetic": "node scripts/generate-synthetic-comparables.js",
+    "import:bazaraki": "node scripts/import-bazaraki.js",
     "train": "node scripts/train-model.js"
   },
   "engines": {

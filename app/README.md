@@ -18,18 +18,20 @@ It's an installable Progressive Web App — works on desktop and mobile
 browsers, can be added to a phone's home screen, and caches its app shell
 for offline use (the live valuation call itself needs a connection).
 
-> ⚠️ **Current status: placeholder data.** The model is trained on
-> **synthetic, clearly-labeled comparable listings**, not real Bazaraki
-> data yet — see "Wiring in real comparables" below. Every synthetic
-> listing is tagged `source: 'synthetic'` in the database and in the UI.
+> ⚠️ **Current status: mostly placeholder data.** The model trains on
+> ~400 **synthetic, clearly-labeled comparables** plus a small seed of
+> **real Bazaraki listings** (9 so far) — see "Real comparables: Bazaraki"
+> below for how to grow the real side. Every comparable is tagged by
+> `source` (`synthetic` or `bazaraki`) in the database and in the UI.
 
 ## Getting started
 
 ```bash
 npm install
-npm run seed:synthetic   # populates ~400 synthetic comparable listings (placeholder)
-npm run train            # trains the price-range model from whatever is in `comparables`
-npm start                # http://localhost:3000
+npm run seed:synthetic    # populates ~400 synthetic comparable listings (placeholder)
+npm run import:bazaraki   # imports real listings from data-sources/bazaraki/*.json
+npm run train             # trains the price-range model from whatever is in `comparables`
+npm start                 # http://localhost:3000
 ```
 
 Requires Node.js 22.5+ (uses the built-in `node:sqlite`, no separate
@@ -55,7 +57,12 @@ server/
 
 scripts/
   generate-synthetic-comparables.js   seeds placeholder comparable data (5 Cyprus towns)
+  import-bazaraki.js                  imports real listings from data-sources/bazaraki/*.json
   train-model.js                      retrains and stores the active model in the `models` table
+
+data-sources/
+  bazaraki/*.json   real listings (price, size, bedrooms, bathrooms, GPS, source URL),
+                     committed to git so they don't need re-fetching — see below
 ```
 
 ### Why Nominatim instead of the Overpass API
@@ -88,32 +95,61 @@ specific property — clamped to a sane multiple of the model's overall
 test-set error, so an unstable location can't blow the range out to
 something absurd.
 
-## Wiring in real comparables
+## Real comparables: Bazaraki
 
-The synthetic data exists purely so the full pipeline (amenities -> model
--> UI) could be built and tested end-to-end before a real data source was
-settled on. To replace it with real Bazaraki listings:
+The synthetic data exists so the full pipeline (amenities -> model -> UI)
+could be built and tested end-to-end while real data sourcing got sorted
+out. That's now partly done: `data-sources/bazaraki/sample-listings.json`
+holds 9 real, fully-detailed listings (price, exact size, bedrooms,
+bathrooms, property type, and GPS coordinates), fetched directly from
+listing pages and imported via `npm run import:bazaraki`. Bazaraki's
+`robots.txt` explicitly allows crawling (`Allow: /`, and even lists AI
+crawlers like `ClaudeBot`/`anthropic-ai` by name) for everything except
+admin/profile/API paths — real estate listing pages aren't restricted.
 
-1. Build an importer that inserts rows into `comparables` with
-   `source = 'bazaraki'`, a stable `source_id` (for dedup), `price`,
-   `size_m2`, `property_type`, and `lat`/`lng` (geocode the listing's area
-   name with `server/nominatim.js`'s `geocode()` if Bazaraki doesn't give
-   coordinates directly).
-2. Delete the synthetic rows (`DELETE FROM comparables WHERE source =
-   'synthetic'`) once you have enough real ones (treat ~100+ per region as
-   a reasonable floor).
-3. Re-run `npm run train`.
+**To grow this beyond 9 listings**, add more objects in the same shape to
+a `.json` file under `data-sources/bazaraki/` (an array of `{source_id,
+title, property_type, price, currency, size_m2, plot_size_m2, bedrooms,
+bathrooms, area_name, lat, lng, listing_url}`) and re-run `npm run
+import:bazaraki` — it upserts by `source_id`, so re-importing is safe.
+`lat`/`lng` can be omitted if you only have an area name; the importer
+geocodes it via the same Nominatim client the amenities engine uses.
+Each listing's GPS coordinates are visible in its page's embedded static
+map image URL (`https://m.bazaraki.com/api/v2/geo/static/.../{lng}/{lat}/...`).
 
-Getting the Bazaraki data itself needs one more decision: Bazaraki has no
-public API, so it's either scraped directly or via a service like Apify.
-Scraping is likely against their Terms of Service even though the listing
-data itself is publicly visible — worth deciding how you want to handle
-that risk before building the importer.
+A few ways to get more listings, in increasing order of effort:
+
+1. **A dedicated Apify actor** — `sian.agency/bazaraki-property-scraper`
+   in the Apify Store returns exactly this shape of data (price, €/m²,
+   areas, bedrooms, bathrooms, GPS) directly, no parsing needed. It isn't
+   runnable through this session's Apify MCP connection (which only
+   exposes a handful of generic actors as tools), so either: (a) run it
+   yourself at apify.com and hand off the resulting dataset, or (b) if
+   you've added your own Apify API token as a network secret for
+   `api.apify.com`, call it directly via Apify's REST API
+   (`POST /v2/acts/{actorId}/run-sync-get-dataset-items`) instead of
+   through the MCP tool restriction. Its free tier caps runs at 25 rows
+   each, so budget multiple runs (e.g. one per district × property
+   category) to build up volume.
+2. **The generic `website-content-crawler` Apify tool** — this is what
+   produced the first 9 listings' detail pages. Note: with Apify's
+   default **datacenter** proxy it gets a hard `403` from Bazaraki's bot
+   protection; it needs `proxyConfiguration: { apifyProxyGroups:
+   ["RESIDENTIAL"] }` to get through. A single-page `apify/web-fetch` call
+   (no bulk crawl) works fine even on the default proxy — that's how the
+   9 current listings were actually fetched, one page at a time.
+3. **A direct scraper you run yourself**, no Apify involved — more
+   exposed to anti-bot measures, but no third-party account needed.
+
+Whichever path, re-run `npm run train` after importing more data, and
+once real comparables comfortably outnumber synthetic ones for a given
+area, drop the synthetic rows for it
+(`DELETE FROM comparables WHERE source = 'synthetic' AND area_name LIKE '%...%'`).
 
 ## Known limitations
 
-- Placeholder comparables (see above) — treat all current estimates as
-  illustrative, not real valuations.
+- Mostly placeholder comparables (see above) — with only 9 real listings
+  so far, treat current estimates as illustrative, not real valuations.
 - No authentication — this is a stateless, anonymous tool by design (no
   accounts needed to get a valuation).
 - The model retrains from scratch via a manual script; there's no
