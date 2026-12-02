@@ -1,7 +1,7 @@
 {
-  "name": "reverse-real-estate",
+  "name": "valuscope",
   "version": "1.0.0",
-  "description": "Reverse real estate marketplace PWA — buyers declare interest in a location, sellers find matching buyers.",
+  "description": "ValuScope — Cyprus property valuation using comparable listings, location amenities, and a machine-learned price range.",
   "private": true,
   "type": "commonjs",
   "main": "server/index.js",
@@ -9,13 +9,16 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "icons": "node scripts/generate-icons.js",
-    "vendor:leaflet": "node scripts/vendor-leaflet.js"
+    "vendor:leaflet": "node scripts/vendor-leaflet.js",
+    "seed:synthetic": "node scripts/generate-synthetic-comparables.js",
+    "train": "node scripts/train-model.js"
   },
   "engines": {
     "node": ">=22.5.0"
   },
   "dependencies": {
-    "express": "^4.19.2"
+    "express": "^4.19.2",
+    "ml-random-forest": "^2.1.0"
   },
   "devDependencies": {
     "leaflet": "^1.9.4"

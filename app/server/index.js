@@ -3,26 +3,18 @@ const express = require('express');
 
 require('./db'); // ensure schema is initialized before routes run
 
-const authRoutes = require('./routes/auth');
-const requestRoutes = require('./routes/requests');
-const listingRoutes = require('./routes/listings');
-const matchRoutes = require('./routes/matches');
-const messageRoutes = require('./routes/messages');
+const valuateRoutes = require('./routes/valuate');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
 
-app.use('/api/auth', authRoutes);
-app.use('/api/requests', requestRoutes);
-app.use('/api/listings', listingRoutes);
-app.use('/api/matches', matchRoutes);
-app.use('/api/matches/:matchId/messages', messageRoutes);
+app.use('/api/valuate', valuateRoutes);
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   console.error(err);
-  res.status(500).json({ error: 'Internal server error' });
+  res.status(500).json({ error: err.message || 'Internal server error' });
 });
 
 const publicDir = path.join(__dirname, '..', 'public');
@@ -33,5 +25,5 @@ app.get('*', (req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`HomeMatch server listening on http://localhost:${PORT}`);
+  console.log(`ValuScope server listening on http://localhost:${PORT}`);
 });

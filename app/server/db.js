@@ -9,79 +9,60 @@ const db = new DatabaseSync(path.join(dataDir, 'app.db'));
 
 db.exec(`
   PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
 
-  CREATE TABLE IF NOT EXISTS users (
+  -- Comparable sales/listings, scraped or imported from external sources (e.g. Bazaraki)
+  CREATE TABLE IF NOT EXISTS comparables (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    name TEXT NOT NULL,
-    phone TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS interest_requests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    property_type TEXT NOT NULL,
-    min_price REAL,
-    max_price REAL,
-    min_bedrooms INTEGER,
-    notes TEXT,
-    area_type TEXT NOT NULL,
-    center_lat REAL,
-    center_lng REAL,
-    radius_m REAL,
-    polygon_json TEXT,
-    status TEXT NOT NULL DEFAULT 'active',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS listings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    property_type TEXT NOT NULL,
+    source TEXT NOT NULL,              -- 'bazaraki' | 'synthetic' | ...
+    source_id TEXT,                    -- external listing id/url, for dedup
+    title TEXT,
+    property_type TEXT NOT NULL,       -- house, apartment, land, commercial
     price REAL NOT NULL,
+    size_m2 REAL,
     bedrooms INTEGER,
-    address TEXT,
+    bathrooms INTEGER,
+    area_name TEXT,                    -- raw location text from the source (town/area)
+    lat REAL,
+    lng REAL,
+    listing_url TEXT,
+    scraped_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(source, source_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_comparables_location ON comparables(lat, lng);
+  CREATE INDEX IF NOT EXISTS idx_comparables_type ON comparables(property_type);
+
+  -- Cached amenity feature vectors keyed by rounded lat/lng, so repeated
+  -- Overpass queries for nearby points (comparables, valuation requests) are free.
+  CREATE TABLE IF NOT EXISTS amenity_cache (
+    cache_key TEXT PRIMARY KEY,        -- "lat_round,lng_round"
     lat REAL NOT NULL,
     lng REAL NOT NULL,
-    description TEXT,
-    status TEXT NOT NULL DEFAULT 'active',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    features_json TEXT NOT NULL,       -- { "school_dist_m": 800, "school_count_2km": 3, ... }
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
-  CREATE TABLE IF NOT EXISTS matches (
+  -- Geocoding cache for free-text area names -> coordinates (Nominatim), to stay
+  -- within its 1 req/sec usage policy and avoid re-geocoding the same area.
+  CREATE TABLE IF NOT EXISTS geocode_cache (
+    query TEXT PRIMARY KEY,
+    lat REAL,
+    lng REAL,
+    display_name TEXT,
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- One row per trained model version, so the API always knows which to load.
+  CREATE TABLE IF NOT EXISTS models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    request_id INTEGER NOT NULL REFERENCES interest_requests(id) ON DELETE CASCADE,
-    listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
-    score REAL NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(request_id, listing_id)
+    trained_at TEXT NOT NULL DEFAULT (datetime('now')),
+    training_rows INTEGER NOT NULL,
+    feature_names_json TEXT NOT NULL,
+    mae REAL,
+    r2 REAL,
+    model_json TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 0
   );
-
-  CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    body TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_requests_user ON interest_requests(user_id);
-  CREATE INDEX IF NOT EXISTS idx_listings_user ON listings(user_id);
-  CREATE INDEX IF NOT EXISTS idx_matches_request ON matches(request_id);
-  CREATE INDEX IF NOT EXISTS idx_matches_listing ON matches(listing_id);
-  CREATE INDEX IF NOT EXISTS idx_messages_match ON messages(match_id);
 `);
 
 module.exports = db;

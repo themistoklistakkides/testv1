@@ -1,7 +1,7 @@
 {
-  "name": "HomeMatch — Reverse Real Estate",
-  "short_name": "HomeMatch",
-  "description": "Buyers declare the area and home they want. Sellers list a property and get matched to buyers already looking for it there.",
+  "name": "ValuScope — Property Valuation",
+  "short_name": "ValuScope",
+  "description": "Estimate a Cyprus property's value from comparable listings, location amenities, and a machine-learned price range.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

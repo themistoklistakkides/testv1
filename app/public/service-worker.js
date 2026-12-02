@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'homematch-v1';
+const CACHE_VERSION = 'valuscope-v1';
 const APP_SHELL = [
   '/',
   '/index.html',

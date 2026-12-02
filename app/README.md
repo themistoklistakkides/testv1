@@ -1,127 +1,123 @@
-# HomeMatch — the reverse real-estate marketplace
+# ValuScope — Cyprus property valuation
 
-A traditional listings site makes buyers dig through sellers' inventory.
-HomeMatch flips it: **buyers declare where and what they want to buy** —
-a pin-and-radius or a hand-drawn area on a map, a property type, a budget,
-a minimum bedroom count — and **sellers post a listing and instantly see
-the buyers who are already looking for exactly that**, ranked by match
-quality, with built-in messaging to make contact.
+ValuScope estimates what a property is worth. Pick a location on the map,
+enter the property's specs (type, size, bedrooms), and it returns an
+**estimated price range** backed by:
 
-It's a installable Progressive Web App: one codebase, works in any mobile
-or desktop browser, and can be "Added to Home Screen" on iOS/Android to
-behave like a native app icon with offline app-shell caching.
+- **Comparable listings** — other properties of the same type near that
+  location.
+- **Location amenities** — real distance to the nearest beach, school,
+  hospital, supermarket, and a dozen other categories, pulled from
+  OpenStreetMap.
+- **A machine-learned model** (Random Forest, trained in pure JavaScript —
+  no Python/native dependencies) that learns how location + amenities +
+  property specs translate into price, and expresses uncertainty as a
+  range rather than a single number.
 
-## Stack
+It's an installable Progressive Web App — works on desktop and mobile
+browsers, can be added to a phone's home screen, and caches its app shell
+for offline use (the live valuation call itself needs a connection).
 
-- **Backend:** Node.js + Express, using Node's built-in `node:sqlite`
-  (zero native/compiled dependencies — no `npm rebuild`, no Python
-  toolchain, works anywhere Node 22.5+ runs).
-- **Frontend:** Vanilla JS single-page app (no build step), Leaflet +
-  OpenStreetMap for the map picker, vendored locally so the app shell
-  works offline.
-- **Auth:** email/password, `scrypt` password hashing, opaque bearer
-  session tokens (no third-party auth dependency).
-- **PWA:** `manifest.webmanifest` + service worker (app-shell caching,
-  network-first API calls, offline fallback page).
+> ⚠️ **Current status: placeholder data.** The model is trained on
+> **synthetic, clearly-labeled comparable listings**, not real Bazaraki
+> data yet — see "Wiring in real comparables" below. Every synthetic
+> listing is tagged `source: 'synthetic'` in the database and in the UI.
 
 ## Getting started
 
 ```bash
-npm install          # installs Express (+ Leaflet as a dev dependency, for vendoring)
-npm run icons         # (re)generates the PNG app icons — already committed, only needed if you change scripts/generate-icons.js
-npm run vendor:leaflet # (re)copies Leaflet's JS/CSS into public/vendor — already committed, only needed after `npm install`ing a new Leaflet version
-npm start             # starts the server on http://localhost:3000
+npm install
+npm run seed:synthetic   # populates ~400 synthetic comparable listings (placeholder)
+npm run train            # trains the price-range model from whatever is in `comparables`
+npm start                # http://localhost:3000
 ```
 
-Open `http://localhost:3000` in a browser. The SQLite database is created
-automatically at `data/app.db` on first run (gitignored).
+Requires Node.js 22.5+ (uses the built-in `node:sqlite`, no separate
+database install). Re-run `npm run train` any time the `comparables` table
+changes (new real data imported, etc.) to retrain.
 
-For local development with auto-restart on file changes:
-
-```bash
-npm run dev
-```
-
-### Try it end-to-end
-
-1. Sign up as a buyer, go to **Buying → +**, pick a spot on the map (or
-   draw an area), set a budget/property type, and post it.
-2. Open a second browser (or incognito window), sign up as a seller, go
-   to **Selling → +**, place a pin near the buyer's area with a
-   compatible price/type, and post the listing.
-3. The seller's listing page shows the buyer as a ranked match; tap
-   **Message buyer** to start a conversation. The buyer sees the same
-   match (and the message) under **Buying → matched sellers** or
-   **Messages**.
-
-## How matching works
-
-`server/matching.js` computes a 0–1 score whenever a request or listing
-is created/reactivated:
-
-- **Location (50%):** the listing's point must fall inside the buyer's
-  declared area — either within their pin's radius (haversine distance)
-  or inside their hand-drawn polygon (ray-casting point-in-polygon).
-  Closer to the center of a radius area scores higher.
-- **Price (30%):** the listing's price must fall inside the buyer's
-  budget range (when set); score peaks at the midpoint of the range.
-- **Bedrooms (20%):** soft preference — meeting or exceeding the buyer's
-  minimum scores highest, falling short degrades the score gradually
-  rather than excluding the match.
-
-Property type must match exactly, unless the buyer selected "Any type".
-Matches are recomputed incrementally and stored in a `matches` table so
-both sides get an instant ranked list with no client-side computation.
-
-## Project layout
+## How it works
 
 ```
+public/  (PWA frontend, vanilla JS, no build step)
+  index.html, manifest.webmanifest, service-worker.js
+  js/map.js     Leaflet map: pin picker + OSM/Esri-satellite layer toggle
+  js/views.js   HTML templates: property form, results (range, amenities, comparables)
+  js/app.js     two-view state machine (form -> results) + fetch wiring
+
 server/
-  index.js          Express app + static file serving
-  db.js             node:sqlite schema (users, sessions, requests, listings, matches, messages)
-  auth.js           password hashing + session tokens
-  matching.js       scoring engine (distance, polygon test, price/bedroom scoring)
-  matchAccess.js    shared "is this user allowed to see this match" check
-  routes/           auth, requests (buyer), listings (seller), matches, messages
-public/
-  index.html        PWA shell
-  manifest.webmanifest, service-worker.js, offline.html
-  css/styles.css    mobile-first UI
-  js/api.js         fetch wrapper + session storage
-  js/map.js         Leaflet map picker components (pin+radius, polygon, single pin)
-  js/views.js       HTML templates for each screen
-  js/app.js         router, state, event delegation, chat polling
-  vendor/leaflet/   Leaflet's JS/CSS, vendored locally for offline support
-  icons/            PWA app icons (generated by scripts/generate-icons.js)
+  db.js             node:sqlite schema: comparables, amenity_cache, geocode_cache, models
+  nominatim.js      rate-limited client for nominatim.openstreetmap.org
+  amenities.js      14 amenity categories -> nearest distance + count-nearby, cached per ~1.1km grid cell
+  valuation.js      feature engineering + Random Forest train/predict (price range from the spread across trees)
+  geo.js            haversine distance
+  routes/valuate.js POST /api/valuate -> { estimate, comparables }
+
 scripts/
-  generate-icons.js Draws the app icon as raw PNGs using only node:zlib (no image libs)
-  vendor-leaflet.js Copies Leaflet's dist files into public/vendor
+  generate-synthetic-comparables.js   seeds placeholder comparable data (5 Cyprus towns)
+  train-model.js                      retrains and stores the active model in the `models` table
 ```
 
-## Deploying
+### Why Nominatim instead of the Overpass API
 
-This is a normal Node/Express app — deploy it anywhere that runs Node
-22.5+ (Render, Railway, Fly.io, a VPS, etc.):
+The original plan was to pull amenity data from the Overpass API. From
+this environment, the main public Overpass instances (overpass-api.de,
+kumi.systems, private.coffee, and Geofabrik's extract downloads) were all
+unreachable — connections reset mid-handshake, consistent with the known
+practice of those operators blocking cloud/datacenter IP ranges to protect
+their infrastructure. **Nominatim** (OpenStreetMap's geocoder, also free,
+no API key) turned out to support the same category lookups via its
+"special phrase" matching (`q=school`, `q=beach`, `q=hospital`, ...) and is
+reachable from here, so the amenities engine is built on that instead. If
+you deploy this somewhere with working Overpass access, the categories in
+`server/amenities.js` are straightforward to re-point at a real Overpass
+query for more exhaustive coverage.
 
-```bash
-npm install --omit=dev
-npm start
-```
+Nominatim's usage policy caps clients at ~1 request/second, which the
+client in `server/nominatim.js` enforces globally. Every location's
+amenity profile is cached (`amenity_cache`, ~1.1km grid, 30-day TTL) so
+repeat lookups near the same area are instant; only genuinely new areas
+pay the ~15-second cost of 14 sequential category lookups.
 
-Set `PORT` if your host requires a specific port. The SQLite file at
-`data/app.db` is the only persistent state — back it up or mount it on a
-persistent volume. For serious production use beyond a v1, consider
-migrating to a hosted Postgres/MySQL and adding rate limiting on the
-auth routes.
+### The price range
 
-## Known limitations (v1)
+A Random Forest doesn't give you quantiles out of the box, so the range is
+built from the model's point estimate (the forest's averaged prediction)
+widened by the spread across its individual trees' predictions for that
+specific property — clamped to a sane multiple of the model's overall
+test-set error, so an unstable location can't blow the range out to
+something absurd.
 
-- Messaging is polled every 4 seconds rather than pushed over a
-  websocket — fine at small scale, worth revisiting if conversation
-  volume grows.
-- No email verification or password reset flow yet.
-- No image uploads for listings yet (title/description/price/location
-  only).
-- Map tiles are fetched live from the public OpenStreetMap tile servers,
-  so the map picker needs a network connection even though the rest of
-  the app shell works offline.
+## Wiring in real comparables
+
+The synthetic data exists purely so the full pipeline (amenities -> model
+-> UI) could be built and tested end-to-end before a real data source was
+settled on. To replace it with real Bazaraki listings:
+
+1. Build an importer that inserts rows into `comparables` with
+   `source = 'bazaraki'`, a stable `source_id` (for dedup), `price`,
+   `size_m2`, `property_type`, and `lat`/`lng` (geocode the listing's area
+   name with `server/nominatim.js`'s `geocode()` if Bazaraki doesn't give
+   coordinates directly).
+2. Delete the synthetic rows (`DELETE FROM comparables WHERE source =
+   'synthetic'`) once you have enough real ones (treat ~100+ per region as
+   a reasonable floor).
+3. Re-run `npm run train`.
+
+Getting the Bazaraki data itself needs one more decision: Bazaraki has no
+public API, so it's either scraped directly or via a service like Apify.
+Scraping is likely against their Terms of Service even though the listing
+data itself is publicly visible — worth deciding how you want to handle
+that risk before building the importer.
+
+## Known limitations
+
+- Placeholder comparables (see above) — treat all current estimates as
+  illustrative, not real valuations.
+- No authentication — this is a stateless, anonymous tool by design (no
+  accounts needed to get a valuation).
+- The model retrains from scratch via a manual script; there's no
+  scheduled/automatic retraining job.
+- Amenity lookups depend on Nominatim's public instance being reachable
+  and within its fair-use limits — heavy concurrent traffic could get
+  rate-limited.

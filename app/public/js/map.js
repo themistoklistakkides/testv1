@@ -1,124 +1,44 @@
 const MapUtil = (() => {
-  const DEFAULT_CENTER = [40.7128, -74.006]; // New York, used only if geolocation is unavailable
-  const DEFAULT_ZOOM = 12;
+  const CYPRUS_CENTER = [34.9, 33.1];
+  const DEFAULT_ZOOM = 9;
 
-  function baseMap(el) {
-    const map = L.map(el, { zoomControl: true });
-    map.setView(DEFAULT_CENTER, DEFAULT_ZOOM);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  function addBaseLayers(map) {
+    const streets = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
+    });
+    const satellite = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, attribution: 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics' }
+    );
+    streets.addTo(map);
+    L.control.layers({ Streets: streets, Satellite: satellite }, null, { position: 'topright' }).addTo(map);
+    return { streets, satellite };
+  }
 
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => map.setView([pos.coords.latitude, pos.coords.longitude], DEFAULT_ZOOM),
-        () => {},
-        { timeout: 4000 }
-      );
-    }
+  function baseMap(el, { center = CYPRUS_CENTER, zoom = DEFAULT_ZOOM } = {}) {
+    const map = L.map(el, { zoomControl: true });
+    map.setView(center, zoom);
+    addBaseLayers(map);
     return map;
   }
 
-  // Pin + radius picker for buyers: click to place the center, slider controls radius.
-  function createRadiusPicker(el, { initial } = {}) {
+  // Single draggable pin for placing the subject property.
+  function createPinPicker(el, { initial, onPlace } = {}) {
     const map = baseMap(el);
     let marker = null;
-    let circle = null;
-    let radiusM = (initial && initial.radius_m) || 2000;
 
     function place(lat, lng) {
       if (marker) {
         marker.setLatLng([lat, lng]);
-        circle.setLatLng([lat, lng]);
       } else {
         marker = L.marker([lat, lng], { draggable: true }).addTo(map);
-        circle = L.circle([lat, lng], { radius: radiusM, color: '#2563eb', fillOpacity: 0.15 }).addTo(map);
-        marker.on('drag', (e) => circle.setLatLng(e.target.getLatLng()));
-      }
-    }
-
-    map.on('click', (e) => place(e.latlng.lat, e.latlng.lng));
-
-    if (initial && initial.center_lat != null) {
-      place(initial.center_lat, initial.center_lng);
-      map.setView([initial.center_lat, initial.center_lng], 12);
-    }
-
-    return {
-      map,
-      setRadius(m) {
-        radiusM = m;
-        if (circle) circle.setRadius(m);
-      },
-      getValue() {
-        if (!marker) return null;
-        const { lat, lng } = marker.getLatLng();
-        return { center_lat: lat, center_lng: lng, radius_m: radiusM };
-      },
-      hasPoint: () => !!marker,
-    };
-  }
-
-  // Freehand polygon picker for buyers who want to draw a specific area.
-  function createPolygonPicker(el, { initial } = {}) {
-    const map = baseMap(el);
-    let points = (initial && initial.polygon) || [];
-    let polygon = null;
-    const vertexMarkers = [];
-
-    function redraw() {
-      if (polygon) map.removeLayer(polygon);
-      vertexMarkers.forEach((m) => map.removeLayer(m));
-      vertexMarkers.length = 0;
-      if (points.length) {
-        polygon = L.polygon(points, { color: '#2563eb', fillOpacity: 0.15 }).addTo(map);
-        points.forEach((p) => {
-          vertexMarkers.push(L.circleMarker(p, { radius: 5, color: '#1d4ed8' }).addTo(map));
+        marker.on('dragend', () => {
+          const p = marker.getLatLng();
+          if (onPlace) onPlace(p.lat, p.lng);
         });
-      } else {
-        polygon = null;
       }
-    }
-
-    map.on('click', (e) => {
-      points.push([e.latlng.lat, e.latlng.lng]);
-      redraw();
-    });
-
-    if (points.length) {
-      redraw();
-      map.fitBounds(L.polygon(points).getBounds(), { maxZoom: 14 });
-    }
-
-    return {
-      map,
-      undo() {
-        points.pop();
-        redraw();
-      },
-      clear() {
-        points = [];
-        redraw();
-      },
-      getValue() {
-        return points.length >= 3 ? { polygon: points } : null;
-      },
-      pointCount: () => points.length,
-    };
-  }
-
-  // Single draggable pin for sellers placing a listing.
-  function createPinPicker(el, { initial } = {}) {
-    const map = baseMap(el);
-    let marker = null;
-
-    function place(lat, lng) {
-      if (marker) {
-        marker.setLatLng([lat, lng]);
-      } else {
-        marker = L.marker([lat, lng], { draggable: true }).addTo(map);
-      }
+      if (onPlace) onPlace(lat, lng);
     }
 
     map.on('click', (e) => place(e.latlng.lat, e.latlng.lng));
@@ -130,6 +50,7 @@ const MapUtil = (() => {
 
     return {
       map,
+      place,
       getValue() {
         if (!marker) return null;
         const { lat, lng } = marker.getLatLng();
@@ -139,34 +60,35 @@ const MapUtil = (() => {
     };
   }
 
-  // Read-only preview of a buyer's declared area (used on match/detail cards).
-  function renderAreaPreview(el, request) {
-    const map = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+  const PRICE_ICON = L.divIcon({
+    className: 'comp-marker',
+    html: '🏷️',
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+  });
 
-    if (request.area_type === 'polygon') {
-      const points = JSON.parse(request.polygon_json);
-      const polygon = L.polygon(points, { color: '#2563eb', fillOpacity: 0.2 }).addTo(map);
-      map.fitBounds(polygon.getBounds(), { padding: [10, 10] });
-    } else {
-      const circle = L.circle([request.center_lat, request.center_lng], {
-        radius: request.radius_m,
-        color: '#2563eb',
-        fillOpacity: 0.2,
-      }).addTo(map);
-      map.fitBounds(circle.getBounds(), { padding: [10, 10] });
+  const SUBJECT_ICON = L.divIcon({
+    className: 'subject-marker',
+    html: '📍',
+    iconSize: [28, 28],
+    iconAnchor: [14, 28],
+  });
+
+  // Read-only results map: the subject property plus nearby comparables.
+  function renderResultsMap(el, subject, comparables) {
+    const map = baseMap(el, { center: [subject.lat, subject.lng], zoom: 13 });
+    L.marker([subject.lat, subject.lng], { icon: SUBJECT_ICON }).addTo(map).bindPopup('Subject property');
+
+    const bounds = [[subject.lat, subject.lng]];
+    for (const c of comparables) {
+      bounds.push([c.lat, c.lng]);
+      L.marker([c.lat, c.lng], { icon: PRICE_ICON })
+        .addTo(map)
+        .bindPopup(`<strong>${c.title}</strong><br>€${c.price.toLocaleString()}${c.size_m2 ? ` · ${c.size_m2} m²` : ''}`);
     }
+    if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30] });
     return map;
   }
 
-  // Read-only preview of a single listing pin.
-  function renderPinPreview(el, listing) {
-    const map = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
-    L.marker([listing.lat, listing.lng]).addTo(map);
-    map.setView([listing.lat, listing.lng], 14);
-    return map;
-  }
-
-  return { createRadiusPicker, createPolygonPicker, createPinPicker, renderAreaPreview, renderPinPreview };
+  return { createPinPicker, renderResultsMap };
 })();
